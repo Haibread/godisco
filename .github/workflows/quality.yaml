@@ -32,8 +32,8 @@ jobs:
       - name: install hadolint
         env:
           # renovate: datasource=github-release-attachments depName=hadolint/hadolint
-          HADOLINT_VERSION: v2.15.1
-          HADOLINT_SHA256: c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
+          HADOLINT_VERSION: v2.17.0
+          HADOLINT_SHA256: f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSLo "$RUNNER_TEMP/bin/hadolint" \
