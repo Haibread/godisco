@@ -33,13 +33,12 @@ func GuildCreate(s *discordgo.Session, e *discordgo.GuildCreate) {
 
 	before := time.Now()
 	s.State.RLock()
-	existing, occupied := liveChannels(e.Guild)
+	existing := channelIDs(e.Guild)
 	s.State.RUnlock()
 
-	reconcileSecondaries(e.ID, existing, occupied, before, func(channelID string) error {
-		_, err := s.ChannelDelete(channelID)
-		return err
-	})
+	reconcileSecondaries(e.ID, existing, func(channelID string) bool {
+		return isChannelEmpty(s, e.ID, channelID)
+	}, before, channelDeleter(s))
 }
 
 // ChannelDelete forgets a secondary channel removed from Discord, by the bot
@@ -52,24 +51,22 @@ func ChannelDelete(s *discordgo.Session, e *discordgo.ChannelDelete) {
 
 // PresenceUpdate triggers an immediate rename of the user's secondary
 // channel when their game activity changes, so name updates feel live
-// instead of waiting up to renameInterval for the next sweep. The actual
+// instead of waiting up to sweepInterval for the next sweep. The actual
 // rename is rate-limited per channel by renameSecondaryIfDue.
 func PresenceUpdate(s *discordgo.Session, p *discordgo.PresenceUpdate) {
 	if p == nil || p.User == nil || p.GuildID == "" {
 		return
 	}
-	guild, err := s.State.Guild(p.GuildID)
-	if err != nil {
-		return
-	}
 	var channelID string
-	for _, vs := range guild.VoiceStates {
-		if vs.UserID == p.User.ID {
-			channelID = vs.ChannelID
-			break
+	err := readGuild(s, p.GuildID, func(g *discordgo.Guild) {
+		for _, vs := range g.VoiceStates {
+			if vs.UserID == p.User.ID {
+				channelID = vs.ChannelID
+				break
+			}
 		}
-	}
-	if channelID == "" {
+	})
+	if err != nil || channelID == "" {
 		return
 	}
 	if !isChannelSecondary(s, channelID) {

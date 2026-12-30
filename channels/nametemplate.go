@@ -7,7 +7,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"text/template"
+	"time"
 
 	"github.com/Haibread/godisco/database"
 	"github.com/Haibread/godisco/models"
@@ -48,6 +50,41 @@ const TemplateHelp = "```\n" +
 	"{{.CreatorName}} username of the channel creator\n" +
 	"```"
 
+// errNameUnavailable means a channel's name can't be computed for now, which is
+// expected and resolves by itself.
+var errNameUnavailable = errors.New("name unavailable for now")
+
+// creatorRetryInterval spaces out the requests for a username Discord failed to
+// give, which every sweep would otherwise repeat for every channel.
+const creatorRetryInterval = 5 * time.Minute
+
+var (
+	creatorFailures   = make(map[string]time.Time)
+	creatorFailuresMu sync.Mutex
+)
+
+func creatorRetryDue(userID string) bool {
+	creatorFailuresMu.Lock()
+	defer creatorFailuresMu.Unlock()
+	last, failed := creatorFailures[userID]
+	return !failed || time.Since(last) >= creatorRetryInterval
+}
+
+func recordCreatorFailure(userID string) {
+	creatorFailuresMu.Lock()
+	defer creatorFailuresMu.Unlock()
+	creatorFailures[userID] = time.Now()
+}
+
+func clearCreatorFailure(userID string) {
+	creatorFailuresMu.Lock()
+	defer creatorFailuresMu.Unlock()
+	delete(creatorFailures, userID)
+}
+
+// getNamefromTemplate renders the template. A value that can't be resolved gets
+// a placeholder in a new channel's name, but is an error for an existing one,
+// whose current name is better than a placeholder.
 func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 	vars := neededVariables(c.Template)
 	for _, v := range vars {
@@ -59,6 +96,9 @@ func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 		case "gamename":
 			game, err := c.resolveGameName()
 			if err != nil {
+				if c.SecondaryChannel != nil {
+					return "", fmt.Errorf("resolve game name: %w", err)
+				}
 				log.Errorw("resolve game name", "error", err)
 				game = "Game Unknown"
 			}
@@ -66,13 +106,15 @@ func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 		case "partysize":
 			c.templateVars.PartySize = c.resolvePartySize()
 		case "creatorname":
-			user, err := c.Session.User(c.Creator)
+			name, err := c.resolveCreatorName()
 			if err != nil {
+				if c.SecondaryChannel != nil {
+					return "", fmt.Errorf("fetch creator user %s: %w", c.Creator, err)
+				}
 				log.Errorw("fetch creator user", "user_id", c.Creator, "error", err)
-				c.templateVars.CreatorName = "Unknown"
-				continue
+				name = "Unknown"
 			}
-			c.templateVars.CreatorName = user.Username
+			c.templateVars.CreatorName = name
 		}
 	}
 
@@ -86,6 +128,38 @@ func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 		return "", err
 	}
 	return tplOut.String(), nil
+}
+
+// resolveCreatorName reads the creator's username from the state. A username
+// missing there is requested and added to it, so that sweeps don't repeat the
+// request for every channel.
+func (c ChanneltoRename) resolveCreatorName() (string, error) {
+	var guildID string
+	switch {
+	case c.SecondaryChannel != nil:
+		guildID = c.SecondaryChannel.GuildID
+	case c.PrimaryChannel != nil:
+		guildID = c.PrimaryChannel.GuildID
+	}
+	if name := usernameFromState(c.Session, guildID, c.Creator); name != "" {
+		return name, nil
+	}
+
+	if !creatorRetryDue(c.Creator) {
+		return "", fmt.Errorf("%w: username request failed recently", errNameUnavailable)
+	}
+
+	log.Debugw("creator missing from state, requesting it", "guild_id", guildID, "user_id", c.Creator)
+	user, err := c.Session.User(c.Creator)
+	if err != nil {
+		recordCreatorFailure(c.Creator)
+		return "", err
+	}
+	clearCreatorFailure(c.Creator)
+	if err := c.Session.State.MemberAdd(&discordgo.Member{GuildID: guildID, User: user}); err != nil {
+		log.Debugw("cache creator in state", "guild_id", guildID, "user_id", c.Creator, "error", err)
+	}
+	return user.Username, nil
 }
 
 // resolveGameName returns the game name to use for the current channel,
@@ -223,63 +297,66 @@ func renameAllSecondaryChannels(s *discordgo.Session) {
 	}
 }
 
-// renameOneSecondaryChannel performs the full rename pipeline for a single
-// channel: look up its DB record, compute the templated name, and rename
-// via the Discord API if it has changed.
-func renameOneSecondaryChannel(s *discordgo.Session, channelID string) error {
+// nextSecondaryName renders the name a secondary channel should have, and
+// reports whether it differs from the current one.
+func nextSecondaryName(s *discordgo.Session, channelID string) (name string, changed bool, err error) {
 	var record models.SecondaryChannel
 	if err := database.DB.Where("channel_id = ?", channelID).First(&record).Error; err != nil {
-		return fmt.Errorf("lookup secondary channel %s: %w", channelID, err)
+		return "", false, fmt.Errorf("lookup secondary channel %s: %w", channelID, err)
 	}
 
-	parentChannel, err := s.State.Channel(record.ParentChannelID)
+	secondaryChannel, err := channelFromState(s, channelID)
 	if err != nil {
-		return fmt.Errorf("fetch parent channel %s: %w", record.ParentChannelID, err)
-	}
-	secondaryChannel, err := s.State.Channel(channelID)
-	if err != nil {
-		return fmt.Errorf("fetch secondary channel: %w", err)
+		return "", false, fmt.Errorf("fetch secondary channel: %w", err)
 	}
 
-	channelName, err := getChannelName(s, parentChannel, secondaryChannel, record.CreatorID)
+	users, err := getUsersInChannel(s, secondaryChannel)
 	if err != nil {
-		return fmt.Errorf("compute channel name: %w", err)
+		// An outage or a new session empties the guild but leaves its channels in the state.
+		return "", false, fmt.Errorf("%w: guild %s: %w", errNameUnavailable, secondaryChannel.GuildID, err)
 	}
-	if channelName == secondaryChannel.Name {
-		return nil
+	if len(users) == 0 {
+		return "", false, fmt.Errorf("%w: channel is empty", errNameUnavailable)
 	}
-	if _, err := s.ChannelEdit(channelID, &discordgo.ChannelEdit{Name: channelName}); err != nil {
-		return fmt.Errorf("rename channel: %w", err)
+
+	// The primary itself may be gone from Discord: its template is in the database.
+	name, err = getChannelName(s, &discordgo.Channel{ID: record.ParentChannelID}, secondaryChannel, record.CreatorID)
+	if err != nil {
+		return "", false, err
 	}
-	return nil
+	return name, name != secondaryChannel.Name, nil
 }
 
 func getUsersInChannel(s *discordgo.Session, channel *discordgo.Channel) ([]string, error) {
-	//1. Get all users in channel
-	guild, err := s.State.Guild(channel.GuildID)
-	if err != nil {
-		return []string{}, err
-	}
-
 	var users []string
-	for _, c := range guild.VoiceStates {
-		if c.ChannelID == channel.ID {
-			users = append(users, c.UserID)
+	err := readGuild(s, channel.GuildID, func(g *discordgo.Guild) {
+		for _, vs := range g.VoiceStates {
+			if vs.ChannelID == channel.ID {
+				users = append(users, vs.UserID)
+			}
 		}
-	}
-
-	//2. Return users
-	return users, nil
+	})
+	return users, err
 }
 
-func getUserPresence(s *discordgo.Session, GuildID string, UserID string) *discordgo.Presence {
-	presence, err := s.State.Presence(GuildID, UserID)
-	if err != nil {
-		// Most often "presence not found" — only worth a debug line.
-		log.Debugw("user presence lookup", "guild_id", GuildID, "user_id", UserID, "error", err)
-		return nil
-	}
-	return presence
+// getUserGames returns the names of the games a member is playing, none when
+// their presence is unknown.
+func getUserGames(s *discordgo.Session, guildID string, userID string) ([]string, error) {
+	var games []string
+	err := readGuild(s, guildID, func(g *discordgo.Guild) {
+		for _, p := range g.Presences {
+			if p.User.ID != userID {
+				continue
+			}
+			for _, a := range p.Activities {
+				if a.Type == discordgo.ActivityTypeGame || a.Type == discordgo.ActivityTypeCompeting {
+					games = append(games, a.Name)
+				}
+			}
+			return
+		}
+	})
+	return games, err
 }
 
 func getMainActivity(s *discordgo.Session, channel *discordgo.Channel) (string, error) {
@@ -290,31 +367,22 @@ func getMainActivity(s *discordgo.Session, channel *discordgo.Channel) (string, 
 
 	var activity []string
 	for _, user := range users {
-		presence := getUserPresence(s, channel.GuildID, user)
-		if presence == nil {
-			continue
+		games, err := getUserGames(s, channel.GuildID, user)
+		if err != nil {
+			return "", err
 		}
-		for _, p := range presence.Activities {
-			if p.Type == discordgo.ActivityTypeGame || p.Type == discordgo.ActivityTypeCompeting {
-				activity = append(activity, p.Name)
-			}
-		}
+		activity = append(activity, games...)
 	}
 
 	return mostCommon(activity), nil
 }
 
 func getMainActivityUser(s *discordgo.Session, channel *discordgo.Channel, User *discordgo.User) (string, error) {
-	presence := getUserPresence(s, channel.GuildID, User.ID)
-	if presence == nil {
-		return "", nil
+	games, err := getUserGames(s, channel.GuildID, User.ID)
+	if err != nil || len(games) == 0 {
+		return "", err
 	}
-	for _, p := range presence.Activities {
-		if p.Type == discordgo.ActivityTypeGame || p.Type == discordgo.ActivityTypeCompeting {
-			return p.Name, nil
-		}
-	}
-	return "", nil
+	return games[0], nil
 }
 
 // mostCommon returns the most frequent string in items. Ties are broken

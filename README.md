@@ -17,7 +17,7 @@ variables for rank, ICAO phonetic alphabet, the active game, and the creator.
 - Templated channel names with variables (`{{.Icao}}`, `{{.Number}}`,
   `{{.GameName}}`, `{{.PartySize}}`, `{{.CreatorName}}`).
 - Secondary channel names follow the current activity / game: renamed when a
-  member's game changes and swept every 5 minutes, at most one rename per
+  member's game changes and swept every minute, at most one rename per
   channel every 5 minutes (Discord rate limit).
 - Cleanup at startup: channels emptied or deleted while the bot was offline
   are removed.
@@ -174,8 +174,8 @@ falls back to the primary channel's `default-name`, then to
 `"Game Unknown"`. If the rendered template ends up empty, the channel name
 falls back to `#<rank> <default-name>`.
 
-Templates are re-evaluated when a member's game changes and every 5 minutes,
-and a secondary channel is renamed at most once every 5 minutes.
+Templates are re-evaluated when a member's game changes and every minute, and a
+secondary channel is renamed at most once every 5 minutes.
 
 ## Troubleshooting
 
@@ -188,17 +188,19 @@ playing.
 **Channel name doesn't update when someone changes game.**
 Discord rate-limits channel renames to 2 per 10 minutes per channel. godisco
 renames a channel at most once every 5 minutes — both the periodic sweep and
-the presence-triggered rename go through the same throttle. If you just
-changed game and the name didn't update, wait up to 5 minutes.
+the presence-triggered rename go through the same throttle. If the channel was
+renamed less than 5 minutes ago, the new name follows within a minute of the
+throttle expiring.
 
 **`/create-primary` fails with "Failed to create channel: HTTP 403 Forbidden".**
 The bot's role is missing `Manage Channels` in the guild (or in the category
 where the channel would be created). Check the role's permissions and any
 category-level overrides.
 
-**Bot creates the secondary channel but doesn't move the user.**
+**The secondary channel appears, then disappears without the user being moved.**
 The bot also needs `Move Members` to drag the user into the freshly-created
-secondary. `Manage Channels` alone isn't enough.
+secondary, which it deletes when the move fails. `Manage Channels` alone isn't
+enough.
 
 **`/delete-primary` reports "primary still has N active secondary channel(s)".**
 godisco refuses to delete a primary while there are live secondaries spawned
