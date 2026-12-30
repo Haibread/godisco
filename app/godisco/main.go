@@ -16,7 +16,6 @@ import (
 	"github.com/Haibread/godisco/health"
 	"github.com/Haibread/godisco/logging"
 	"github.com/bwmarrin/discordgo"
-	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
 )
@@ -107,10 +106,6 @@ func initconfig() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	viper.OnConfigChange(func(e fsnotify.Event) {
-		fmt.Println("Config file changed:", e.Name)
-	})
-	viper.WatchConfig()
 }
 
 // addStatusHandler sets the status on READY, which each new gateway session

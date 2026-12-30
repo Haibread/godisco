@@ -38,8 +38,7 @@ it.
 
 ### Configuration
 
-godisco reads `config/config.yaml` via [viper] and watches the file for
-changes.
+godisco reads `config/config.yaml` via [viper].
 
 ```yaml
 # config/config.yaml
@@ -62,7 +61,7 @@ environment variable, the config file, then its default.
 Relative paths resolve against the working directory, `/app` in the image,
 where a moved database must sit in a mounted directory owned by UID 65532.
 The config file is required, unless it is left at its default and
-`DISCORD_TOKEN` is set. Paths and the token are read once at start-up.
+`DISCORD_TOKEN` is set. The configuration is read once at start-up.
 
 godisco subscribes to these gateway intents:
 
