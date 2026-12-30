@@ -91,7 +91,6 @@ func main() {
 	logger.Info("Shutting down")
 	cancel()
 	loopsDone.Wait()
-	commands.RemoveCommands(dg, logger)
 	if err := dg.Close(); err != nil {
 		logger.Warnw("close discord session", "error", err)
 	}
