@@ -21,3 +21,9 @@ config.yaml
 *.db
 
 *.exe
+
+# mise and Task local state
+mise.local.toml
+mise.local.lock
+.env
+.task/
