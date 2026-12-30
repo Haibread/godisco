@@ -53,7 +53,7 @@ func main() {
 		logger.Fatal("error creating discord session, ", err)
 	}
 
-	dg.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsGuildVoiceStates | discordgo.IntentsGuildPresences
+	dg.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildVoiceStates | discordgo.IntentsGuildPresences
 
 	logger.Info("Adding handlers")
 	if err := commands.RegisterCommands(dg, logger); err != nil {

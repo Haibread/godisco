@@ -67,7 +67,6 @@ The config file is required, unless it is left at its default and
 godisco subscribes to these gateway intents:
 
 - `GUILDS`
-- `GUILD_MESSAGES`
 - `GUILD_VOICE_STATES`
 - `GUILD_PRESENCES` (used to detect the active game for `{{.GameName}}`)
 
