@@ -151,7 +151,7 @@ Templates are standard Go [text/template] syntax. The available fields are:
 
 | Field           | Type   | Source                                                                |
 | --------------- | ------ | --------------------------------------------------------------------- |
-| `.Icao`         | string | NATO phonetic alphabet word for the channel rank (Alfa, Beta, ...).   |
+| `.Icao`         | string | NATO phonetic alphabet word for the channel rank (Alfa, Bravo, ...).  |
 | `.Number`       | string | Channel rank (1-based) among siblings of the same primary channel.    |
 | `.GameName`     | string | Most common `Game`/`Competing` activity in the channel.               |
 | `.PartySize`    | string | Number of users currently in the channel.                             |

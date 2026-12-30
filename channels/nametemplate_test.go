@@ -34,7 +34,7 @@ func TestNeededVariables(t *testing.T) {
 func TestGetICAO(t *testing.T) {
 	cases := map[int]string{
 		0:  "Alfa",
-		1:  "Beta",
+		1:  "Bravo",
 		7:  "Hotel",
 		25: "Zulu",
 	}
