@@ -38,8 +38,7 @@ it.
 
 ### Configuration
 
-godisco reads `config/config.yaml` via [viper] and watches the file for
-changes.
+godisco reads `config/config.yaml` via [viper].
 
 ```yaml
 # config/config.yaml
@@ -62,12 +61,11 @@ environment variable, the config file, then its default.
 Relative paths resolve against the working directory, `/app` in the image,
 where a moved database must sit in a mounted directory owned by UID 65532.
 The config file is required, unless it is left at its default and
-`DISCORD_TOKEN` is set. Paths and the token are read once at start-up.
+`DISCORD_TOKEN` is set. The configuration is read once at start-up.
 
 godisco subscribes to these gateway intents:
 
 - `GUILDS`
-- `GUILD_MESSAGES`
 - `GUILD_VOICE_STATES`
 - `GUILD_PRESENCES` (used to detect the active game for `{{.GameName}}`)
 
@@ -158,7 +156,7 @@ Templates are standard Go [text/template] syntax. The available fields are:
 
 | Field           | Type   | Source                                                                |
 | --------------- | ------ | --------------------------------------------------------------------- |
-| `.Icao`         | string | NATO phonetic alphabet word for the channel rank (Alfa, Beta, ...).   |
+| `.Icao`         | string | NATO phonetic alphabet word for the channel rank (Alfa, Bravo, ...).  |
 | `.Number`       | string | Channel rank (1-based) among siblings of the same primary channel.    |
 | `.GameName`     | string | Most common `Game`/`Competing` activity in the channel.               |
 | `.PartySize`    | string | Number of users currently in the channel.                             |

@@ -131,19 +131,3 @@ func addHandlers(dg *discordgo.Session) {
 			}
 		})
 }
-
-func RemoveCommands(dg *discordgo.Session, log *zap.SugaredLogger) {
-	applicationsCommandsAvailable, err := dg.ApplicationCommands(dg.State.User.ID, "")
-	if err != nil {
-		log.Errorf("Could not list application commands: %v", err)
-		return
-	}
-	for _, v := range applicationsCommandsAvailable {
-		if err = dg.ApplicationCommandDelete(dg.State.User.ID, "", v.ID); err != nil {
-			log.Infof("Could not delete '%s' command: %v", v.Name, err)
-			continue
-		}
-		log.Infof("Deleted command %s", v.Name)
-	}
-	log.Info("Deleted commands")
-}

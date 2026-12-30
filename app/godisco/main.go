@@ -16,8 +16,8 @@ import (
 	"github.com/Haibread/godisco/health"
 	"github.com/Haibread/godisco/logging"
 	"github.com/bwmarrin/discordgo"
-	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
+	"go.uber.org/zap"
 )
 
 func main() {
@@ -52,7 +52,7 @@ func main() {
 		logger.Fatal("error creating discord session, ", err)
 	}
 
-	dg.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsGuildVoiceStates | discordgo.IntentsGuildPresences
+	dg.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildVoiceStates | discordgo.IntentsGuildPresences
 
 	logger.Info("Adding handlers")
 	if err := commands.RegisterCommands(dg, logger); err != nil {
@@ -62,22 +62,14 @@ func main() {
 	dg.AddHandler(channels.GuildCreate)
 	dg.AddHandler(channels.ChannelDelete)
 	dg.AddHandler(channels.PresenceUpdate)
+	if status := viper.GetString("bot_status"); status != "" {
+		addStatusHandler(dg, logger, status, viper.GetString("bot_activity_type"))
+	}
 
 	logger.Info("Opening Websocket connection")
 	err = dg.Open()
 	if err != nil {
 		logger.Fatalf("Could not open Websocket connection %s", err)
-	}
-
-	if status := viper.GetString("bot_status"); status != "" {
-		if err := dg.UpdateStatusComplex(discordgo.UpdateStatusData{
-			Activities: []*discordgo.Activity{{
-				Name: status,
-				Type: parseActivityType(viper.GetString("bot_activity_type")),
-			}},
-		}); err != nil {
-			logger.Warnw("update bot status", "error", err)
-		}
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -98,7 +90,6 @@ func main() {
 	logger.Info("Shutting down")
 	cancel()
 	loopsDone.Wait()
-	commands.RemoveCommands(dg, logger)
 	if err := dg.Close(); err != nil {
 		logger.Warnw("close discord session", "error", err)
 	}
@@ -115,10 +106,22 @@ func initconfig() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	viper.OnConfigChange(func(e fsnotify.Event) {
-		fmt.Println("Config file changed:", e.Name)
+}
+
+// addStatusHandler sets the status on READY, which each new gateway session
+// sends and starts without one. Identify.Presence cannot carry it: discordgo
+// encodes the activity as "game", a field removed in gateway v8.
+func addStatusHandler(dg *discordgo.Session, logger *zap.SugaredLogger, status, activityType string) {
+	dg.AddHandler(func(s *discordgo.Session, _ *discordgo.Ready) {
+		if err := s.UpdateStatusComplex(discordgo.UpdateStatusData{
+			Activities: []*discordgo.Activity{{
+				Name: status,
+				Type: parseActivityType(activityType),
+			}},
+		}); err != nil {
+			logger.Warnw("update bot status", "error", err)
+		}
 	})
-	viper.WatchConfig()
 }
 
 // parseActivityType maps the bot_activity_type config string to a discordgo
