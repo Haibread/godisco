@@ -73,7 +73,8 @@ channel as soon as it disappears from Discord, whoever removed it.
 template and renames the channel when the name changed. A channel missing from
 the state is logged and skipped, so one bad record cannot stop the sweep. A
 channel keeps its name while it is empty, while its guild is missing from the
-state, as during a Discord outage, or while a template value cannot be resolved.
+state or unavailable, as during a Discord outage, or while a template value
+cannot be resolved.
 `channels.PresenceUpdate` renames a member's secondary channel as soon as their
 activity changes. Both paths share one per-channel throttle, dropped with the
 channel's record. It starts at a rename attempt, not at a check that leaves the
@@ -135,6 +136,9 @@ creator.
 - `{{.Icao}}` wraps back to Alfa after Zulu.
 - An unavailable guild's `GUILD_CREATE` lists no channels and never reaches
   reconciliation, otherwise it would drop every record.
+- A new gateway session empties each guild in the state until its
+  `GUILD_CREATE`. No channel of such a guild counts as empty, so none is
+  deleted; the reconciliation that follows cleans up.
 - Reconciliation ignores records created after it started, and those whose
   creator is still being moved in: their channel can be empty, or absent from
   the snapshot.

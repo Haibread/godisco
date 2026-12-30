@@ -188,6 +188,9 @@ func TestGuildCreate_KeepsChannelAwaitingItsMember(t *testing.T) {
 			}
 
 			arrivalsMu.Lock()
+			if arrivals[testCreated].IsZero() {
+				t.Error("the wait for a moved member should have an end")
+			}
 			arrivals[testCreated] = time.Now().Add(-time.Second)
 			arrivalsMu.Unlock()
 			reconcile()
@@ -195,6 +198,87 @@ func TestGuildCreate_KeepsChannelAwaitingItsMember(t *testing.T) {
 				t.Error("a channel whose member never showed up should be cleaned up")
 			}
 		})
+	}
+}
+
+func TestGuildCreate_RetriesChannelLeftByFailedMove(t *testing.T) {
+	s, fake := setupFakeDiscord(t, "")
+	succeed := fake.respond
+	fake.respond = func(*http.Request) (int, string) { return http.StatusForbidden, `{}` }
+	failRequest(fake, http.MethodPost, http.StatusOK, `{"id":"`+testCreated+`","guild_id":"`+testGuild+`"}`)
+	userJoined(s, voiceUpdate(t, s, testPrimary))
+	if !hasSecondary(t, testCreated) {
+		t.Fatal("record should survive the refused deletion")
+	}
+
+	fake.respond = succeed
+	GuildCreate(s, &discordgo.GuildCreate{Guild: &discordgo.Guild{
+		ID: testGuild, Channels: []*discordgo.Channel{{ID: testCreated}},
+	}})
+
+	if got := fake.count(deleteCreatedRequest); got != 2 {
+		t.Errorf("deletes = %d, want 2: the refused one and its retry", got)
+	}
+	if hasSecondary(t, testCreated) {
+		t.Error("record should be dropped once the channel is deleted")
+	}
+}
+
+// loseGuild applies the READY of a new gateway session, which empties the guild
+// until its GUILD_CREATE.
+func loseGuild(t *testing.T, s *discordgo.Session) {
+	t.Helper()
+	if err := s.State.OnInterface(s, &discordgo.Ready{
+		Guilds: []*discordgo.Guild{{ID: testGuild, Unavailable: true}},
+	}); err != nil {
+		t.Fatalf("ready: %v", err)
+	}
+}
+
+func TestGuildCreate_NewSessionDuringCleanupKeepsOccupiedChannel(t *testing.T) {
+	const second = "21"
+	s, fake := setupFakeDiscord(t, "")
+	voiceUpdate(t, s, second)
+	seedSecondary(t, second)
+	succeed := fake.respond
+	fake.respond = func(r *http.Request) (int, string) {
+		loseGuild(t, s)
+		return succeed(r)
+	}
+
+	GuildCreate(s, &discordgo.GuildCreate{Guild: &discordgo.Guild{
+		ID: testGuild, Channels: []*discordgo.Channel{{ID: testSecondary}, {ID: second}},
+	}})
+
+	if fake.count(deleteSecondaryRequest) != 1 || fake.count("DELETE channels/"+second) != 0 {
+		t.Errorf("requests = %v, want only %s deleted", fake.requests, testSecondary)
+	}
+	if !hasSecondary(t, second) {
+		t.Error("record of the occupied channel should be kept")
+	}
+}
+
+func TestLeaveSecondary_UnavailableGuildWaitsForReconciliation(t *testing.T) {
+	s, fake := setupFakeDiscord(t, "")
+	left := voiceUpdate(t, s, "")
+	loseGuild(t, s)
+
+	userMoved(s, left)
+
+	if fake.count(deleteSecondaryRequest) != 0 || !hasSecondary(t, testSecondary) {
+		t.Error("a channel of an unavailable guild should be left to the next GUILD_CREATE")
+	}
+}
+
+func TestRename_UnavailableGuildIsSkipped(t *testing.T) {
+	s, fake := setupFakeDiscord(t, "{{.GameName}}")
+	setGame(t, s, "Chess")
+	loseGuild(t, s)
+
+	renameAllSecondaryChannels(s)
+
+	if got := fake.count(renameRequest); got != 0 {
+		t.Errorf("renames in an unavailable guild = %d, want 0", got)
 	}
 }
 

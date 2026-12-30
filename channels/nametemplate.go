@@ -312,7 +312,7 @@ func nextSecondaryName(s *discordgo.Session, channelID string) (name string, cha
 
 	users, err := getUsersInChannel(s, secondaryChannel)
 	if err != nil {
-		// An outage removes the guild from the state but leaves its channels there.
+		// An outage or a new session empties the guild but leaves its channels in the state.
 		return "", false, fmt.Errorf("%w: guild %s: %w", errNameUnavailable, secondaryChannel.GuildID, err)
 	}
 	if len(users) == 0 {
