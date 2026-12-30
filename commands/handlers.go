@@ -13,6 +13,8 @@ import (
 // replies are recognisable at a glance.
 const embedColor = 0x5865F2
 
+const guildOnlyMessage = "This command only works in a server."
+
 // templatePresets are offered as autocomplete suggestions on the
 // /create-primary `template` option.
 var templatePresets = []string{
@@ -89,6 +91,11 @@ func helpEmbed(topic string) *discordgo.MessageEmbed {
 }
 
 func CreatePrimary(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if !fromGuild(i) {
+		respond(s, i, guildOnlyMessage)
+		return
+	}
+
 	if i.Member.Permissions&discordgo.PermissionManageChannels == 0 {
 		respond(s, i, "You don't have permission to do that.")
 		return
@@ -129,6 +136,10 @@ func CreatePrimary(s *discordgo.Session, i *discordgo.InteractionCreate) {
 }
 
 func ListPrimaries(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if !fromGuild(i) {
+		respond(s, i, guildOnlyMessage)
+		return
+	}
 	primaries, err := channels.ListPrimarySummaries(i.GuildID)
 	if err != nil {
 		respond(s, i, fmt.Sprintf("Failed to list primaries: %v", err))
@@ -155,6 +166,11 @@ func ListPrimaries(s *discordgo.Session, i *discordgo.InteractionCreate) {
 }
 
 func DeletePrimary(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if !fromGuild(i) {
+		respond(s, i, guildOnlyMessage)
+		return
+	}
+
 	if i.Member.Permissions&discordgo.PermissionManageChannels == 0 {
 		respond(s, i, "You don't have permission to do that.")
 		return
@@ -182,6 +198,11 @@ func DeletePrimary(s *discordgo.Session, i *discordgo.InteractionCreate) {
 // CreatePrimaryAutocomplete suggests template presets as the user types
 // the `template` option of /create-primary.
 func CreatePrimaryAutocomplete(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if !fromGuild(i) {
+		sendAutocomplete(s, i, nil)
+		return
+	}
+
 	var current, focusedName string
 	for _, opt := range i.ApplicationCommandData().Options {
 		if opt.Focused {
@@ -211,6 +232,14 @@ func CreatePrimaryAutocomplete(s *discordgo.Session, i *discordgo.InteractionCre
 		}
 	}
 	sendAutocomplete(s, i, choices)
+}
+
+// fromGuild reports whether the interaction carries the server and member that
+// guild-only commands read. The command contexts declared to Discord do not
+// replace this check: without a member, a handler panics and takes the process
+// down.
+func fromGuild(i *discordgo.InteractionCreate) bool {
+	return i.GuildID != "" && i.Member != nil
 }
 
 // respond sends an ephemeral text reply (visible only to the invoking user)
