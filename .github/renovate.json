@@ -38,20 +38,25 @@
       "groupName": "pre-commit hooks"
     },
     {
-      "description": "Tools the workflows install outside an action input, found through their `# renovate:` annotation",
-      "matchManagers": ["custom.regex"],
+      "description": "Dev and CI tools pinned in mise.toml, with their mise.lock entries",
+      "matchManagers": ["mise"],
       "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "CI tools"
-    }
-  ],
-  "customManagers": [
+      "groupName": "dev tools"
+    },
     {
-      "description": "Tool versions in workflows that no action input carries: `# renovate: datasource=pypi depName=pre-commit` followed by `PRE_COMMIT_VERSION: 4.7.0`; an optional `HADOLINT_SHA256: <hex>` line after the version is the release asset's sha256, updated with it",
-      "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
-      "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+[A-Za-z0-9_-]+: \"?(?<currentValue>[^\\s\"]+)\"?(?:\\s+[A-Z0-9_]+_SHA256: (?<currentDigest>[a-f0-9]{64}))?"
-      ]
+      "description": "mise.toml and the Dockerfile's golang image stay on one Go version, majors included",
+      "matchManagers": ["mise", "dockerfile"],
+      "matchDepNames": ["go", "golang"],
+      "groupName": "go"
+    },
+    {
+      "description": "mise bumps Go only to a version the official golang image ships; extractVersion replaces the manager's own ^go prefix, which matches no image tag",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["go"],
+      "overrideDatasource": "docker",
+      "overridePackageName": "golang",
+      "versioning": "docker",
+      "extractVersion": "^(?<version>.+)$"
     }
   ],
   "vulnerabilityAlerts": {

@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+set:
+  - errexit
+  - nounset
+  - pipefail
+
+tasks:
+  default:
+    cmds:
+      - task --list
+    silent: true
+
+  setup:
+    desc: Install the project dependencies and the git hooks
+    cmds:
+      - go mod download
+      - pre-commit install
+
+  lint:
+    desc: Run every pre-commit hook on the whole repository
+    cmds:
+      - pre-commit run --all-files {{.CLI_ARGS}}
+
+  lint:go:
+    desc: Check the golangci-lint configuration, then run it
+    cmds:
+      - golangci-lint config verify
+      - golangci-lint run ./...
+
+  test:
+    desc: Run the test suite, with the go test flags given after --
+    cmds:
+      - go test -race ./... {{.CLI_ARGS}}
+
+  coverage:
+    desc: Run the test suite with coverage and print the summary
+    cmds:
+      - go test -race -coverprofile=coverage.out -covermode=atomic ./...
+      - task: coverage:summary
+
+  coverage:summary:
+    desc: Print the coverage of the last run
+    cmds:
+      - go tool cover -func=coverage.out
+
+  build:
+    desc: Compile every package
+    cmds:
+      - go build ./...
+
+  build:image:
+    desc: Build the Docker image as godisco:dev
+    cmds:
+      - docker build -t godisco:dev .
+
+  run:
+    desc: Run the bot, with the flags given after --
+    cmds:
+      - go run ./app/godisco {{.CLI_ARGS}}
+
+  release:
+    desc: Cut a release, with the version given after --
+    interactive: true
+    cmds:
+      - scripts/release.sh {{.CLI_ARGS}}

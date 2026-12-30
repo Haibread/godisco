@@ -32,6 +32,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: install Trivy
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7  # v5.8.0
+        with:
+          install_args: trivy
+          cache: false
+
       - name: fail on fixable HIGH and CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
@@ -40,7 +46,7 @@ jobs:
           exit-code: "1"
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          version: v0.77.0
+          skip-setup-trivy: true
 
       - name: report every finding
         id: report
@@ -74,6 +80,11 @@ jobs:
       contents: read
       security-events: write
     steps:
+      - name: check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: find the latest release
         id: release
         env:
@@ -86,6 +97,12 @@ jobs:
             echo "ref=${IMAGE}:latest" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: install Trivy
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7  # v5.8.0
+        with:
+          install_args: trivy
+          cache: false
+
       - name: fail on fixable HIGH and CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
@@ -93,7 +110,7 @@ jobs:
           exit-code: "1"
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          version: v0.77.0
+          skip-setup-trivy: true
 
       - name: report every vulnerability
         id: report
@@ -127,11 +144,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+      - name: install Go
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7  # v5.8.0
         with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
+          install_args: go
+          cache: false
 
       - name: initialise CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7

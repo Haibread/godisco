@@ -33,13 +33,24 @@ repos:
     hooks:
       - id: shellcheck
 
-  - repo: https://github.com/hadolint/hadolint
-    rev: 705243a7125060530cad1a88f8b04c39934a8345  # frozen: v2.17.0
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 5cd68003238a7d47422b94d96a5fa492667cc92c  # frozen: 0.40.0
     hooks:
-      - id: hadolint
+      - id: check-taskfile
 
   - repo: local
     hooks:
+      - id: mise-fmt
+        name: mise fmt
+        entry: mise fmt
+        language: system
+        files: ^mise\.toml$
+        pass_filenames: false
+      - id: hadolint
+        name: hadolint
+        entry: hadolint
+        language: system
+        files: (^|/)(Docker|Container)file$
       - id: trivy-dockerfile
         name: trivy config (Dockerfile)
         entry: trivy config --exit-code 1 Dockerfile

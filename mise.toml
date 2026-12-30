@@ -1,0 +1,16 @@
+min_version = "2026.12.19"
+
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+hadolint = "2.18.0"
+pre-commit = "4.7.0"
+task = "3.55.0"
+trivy = "0.77.0"
+
+[settings]
+lockfile = true
+disable_backends = ["asdf", "vfox"]
+
+[hooks]
+enter = "task setup"

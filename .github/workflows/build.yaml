@@ -10,6 +10,8 @@ on:
       - go.sum
       - Dockerfile
       - .dockerignore
+      - mise.toml
+      - mise.lock
       - .github/workflows/build.yaml
   pull_request:
     paths:
@@ -18,6 +20,8 @@ on:
       - go.sum
       - Dockerfile
       - .dockerignore
+      - mise.toml
+      - mise.lock
       - .github/workflows/build.yaml
   workflow_dispatch:
     inputs:
@@ -84,6 +88,12 @@ jobs:
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
 
+      - name: install Trivy
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7  # v5.8.0
+        with:
+          install_args: trivy
+          cache: false
+
       - name: fail on fixable HIGH and CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
@@ -91,7 +101,7 @@ jobs:
           exit-code: "1"
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          version: v0.77.0
+          skip-setup-trivy: true
 
       - name: report every vulnerability
         id: report
@@ -170,6 +180,12 @@ jobs:
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
 
+      - name: install Trivy
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7  # v5.8.0
+        with:
+          install_args: trivy
+          cache: false
+
       - name: fail on fixable HIGH and CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
@@ -177,7 +193,7 @@ jobs:
           exit-code: "1"
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          version: v0.77.0
+          skip-setup-trivy: true
 
       - name: log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0

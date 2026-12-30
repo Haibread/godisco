@@ -2,8 +2,6 @@ module github.com/Haibread/godisco
 
 go 1.26.0
 
-toolchain go1.27.5
-
 require (
 	github.com/bwmarrin/discordgo v0.29.0
 	github.com/gorilla/websocket v1.5.3
