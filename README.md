@@ -134,6 +134,11 @@ echo 'token: "YOUR_TOKEN"' > config/config.yaml
 
 All replies are ephemeral — only the user who ran the command sees them.
 
+`/create-primary`, `/list-primaries` and `/delete-primary` only work in a
+server. By default, Discord offers `/create-primary` and `/delete-primary` to
+members with `Manage Channels` only. A server can change who sees them, but the
+bot still requires that permission.
+
 ### `/create-primary`
 
 Creates a new primary voice channel named `➕ New Channel`. Joining it will

@@ -8,6 +8,9 @@ import (
 )
 
 var (
+	guildContexts  = &[]discordgo.InteractionContextType{discordgo.InteractionContextGuild}
+	manageChannels = int64(discordgo.PermissionManageChannels)
+
 	botCommands = []*discordgo.ApplicationCommand{
 		{
 			Type:        discordgo.ChatApplicationCommand,
@@ -32,9 +35,11 @@ var (
 			},
 		},
 		{
-			Type:        discordgo.ChatApplicationCommand,
-			Name:        "create-primary",
-			Description: "Create a new primary voice channel",
+			Type:                     discordgo.ChatApplicationCommand,
+			Name:                     "create-primary",
+			Description:              "Create a new primary voice channel",
+			Contexts:                 guildContexts,
+			DefaultMemberPermissions: &manageChannels,
 			Options: []*discordgo.ApplicationCommandOption{
 				{
 					Type:        discordgo.ApplicationCommandOptionString,
@@ -55,11 +60,14 @@ var (
 			Type:        discordgo.ChatApplicationCommand,
 			Name:        "list-primaries",
 			Description: "List managed primary voice channels in this server",
+			Contexts:    guildContexts,
 		},
 		{
-			Type:        discordgo.ChatApplicationCommand,
-			Name:        "delete-primary",
-			Description: "Delete a managed primary voice channel",
+			Type:                     discordgo.ChatApplicationCommand,
+			Name:                     "delete-primary",
+			Description:              "Delete a managed primary voice channel",
+			Contexts:                 guildContexts,
+			DefaultMemberPermissions: &manageChannels,
 			Options: []*discordgo.ApplicationCommandOption{
 				{
 					Type:         discordgo.ApplicationCommandOptionChannel,
