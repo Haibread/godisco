@@ -2,6 +2,7 @@ package channels
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Haibread/godisco/database"
@@ -42,23 +43,40 @@ func reconcileSecondaries(guildID string, existing, occupied map[string]bool, be
 		switch {
 		case !c.CreatedAt.Before(before):
 			log.Debugw("reconcile: skip recent record", "channel_id", c.ChannelID)
-			continue
 		case occupied[c.ChannelID]:
 			log.Debugw("reconcile: channel in use", "channel_id", c.ChannelID)
-			continue
 		case existing[c.ChannelID]:
-			if err := deleteChannel(c.ChannelID); err != nil && !isUnknownChannel(err) {
+			log.Infow("reconcile: deleting empty secondary", "channel_id", c.ChannelID, "guild_id", guildID, "name", c.Name)
+			if err := deleteSecondary(c.ChannelID, deleteChannel); err != nil {
 				log.Errorw("reconcile: delete empty secondary",
 					"channel_id", c.ChannelID, "guild_id", guildID, "error", err)
-				continue
+			}
+		default:
+			log.Infow("reconcile: dropping record of missing secondary", "channel_id", c.ChannelID, "guild_id", guildID, "name", c.Name)
+			if err := deleteSecondaryRecord(c.ChannelID); err != nil {
+				log.Errorw("reconcile: delete secondary record", "channel_id", c.ChannelID, "error", err)
 			}
 		}
-
-		log.Infow("reconcile: removing stale secondary", "channel_id", c.ChannelID, "guild_id", guildID, "name", c.Name)
-		if err := deleteSecondaryRecord(c.ChannelID); err != nil {
-			log.Errorw("reconcile: delete secondary record", "channel_id", c.ChannelID, "error", err)
-		}
 	}
+}
+
+func channelDeleter(s *discordgo.Session) func(channelID string) error {
+	return func(channelID string) error {
+		_, err := s.ChannelDelete(channelID)
+		return err
+	}
+}
+
+// deleteSecondary deletes a secondary channel, then its record. The record
+// outlives a refused deletion, so that the next reconciliation retries it.
+func deleteSecondary(channelID string, deleteChannel func(channelID string) error) error {
+	if err := deleteChannel(channelID); err != nil && !isUnknownChannel(err) {
+		return fmt.Errorf("delete channel: %w", err)
+	}
+	if err := deleteSecondaryRecord(channelID); err != nil {
+		return fmt.Errorf("delete record: %w", err)
+	}
+	return nil
 }
 
 func isUnknownChannel(err error) bool {

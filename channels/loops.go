@@ -8,11 +8,15 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-// renameInterval is the period between full secondary-channel rename sweeps
-// and the minimum time we let pass between renames of the same channel.
-// Discord rate-limits channel renames to 2 per 10 minutes, so 5 minutes is
-// the safe lower bound.
-const renameInterval = 5 * time.Minute
+const (
+	// sweepInterval is the period between full secondary-channel rename sweeps.
+	// A sweep that changes no name costs no Discord call.
+	sweepInterval = time.Minute
+	// renameInterval is the minimum time between two rename attempts on the same
+	// channel. Discord rate-limits channel renames to 2 per 10 minutes, so 5
+	// minutes is the safe lower bound.
+	renameInterval = 5 * time.Minute
+)
 
 var (
 	lastRenameTimes = make(map[string]time.Time)
@@ -34,7 +38,7 @@ func StartChannelLoops(ctx context.Context, s *discordgo.Session) *sync.WaitGrou
 }
 
 func secondaryChannelRenameLoop(ctx context.Context, s *discordgo.Session) {
-	ticker := time.NewTicker(renameInterval)
+	ticker := time.NewTicker(sweepInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -42,28 +46,59 @@ func secondaryChannelRenameLoop(ctx context.Context, s *discordgo.Session) {
 			log.Info("Stopping secondary channel rename loop")
 			return
 		case <-ticker.C:
-			log.Info("Checking for secondary channel rename")
+			log.Debug("Checking for secondary channel rename")
 			renameAllSecondaryChannels(s)
 		}
 	}
 }
 
-// renameSecondaryIfDue renames a single secondary channel if it hasn't been
-// renamed in the last renameInterval. Both the periodic sweep and the
-// presence-change handler funnel through here so they share one rate budget.
+// renameSecondaryIfDue renames a single secondary channel if its name changed
+// and no rename was attempted in the last renameInterval. Both the periodic
+// sweep and the presence-change handler funnel through here so they share one
+// rate budget.
 func renameSecondaryIfDue(s *discordgo.Session, channelID string) {
-	lastRenameMu.Lock()
-	last, hasLast := lastRenameTimes[channelID]
-	if hasLast && time.Since(last) < renameInterval {
-		lastRenameMu.Unlock()
+	if renameThrottled(channelID) {
 		return
 	}
-	lastRenameTimes[channelID] = time.Now()
-	lastRenameMu.Unlock()
-
-	if err := renameOneSecondaryChannel(s, channelID); err != nil {
-		log.Errorw("rename secondary channel", "channel_id", channelID, "error", err)
+	name, changed, err := nextSecondaryName(s, channelID)
+	if err != nil {
+		log.Errorw("compute secondary channel name", "channel_id", channelID, "error", err)
+		return
 	}
+	if !changed || !reserveRename(channelID) {
+		return
+	}
+
+	log.Debugw("renaming secondary channel", "channel_id", channelID, "name", name)
+	// Waiting out a rate limit would stall the sweep for minutes, then apply a
+	// stale name: fail instead, and let a later sweep retry.
+	if _, err := s.ChannelEdit(channelID, &discordgo.ChannelEdit{Name: name}, discordgo.WithRetryOnRatelimit(false)); err != nil {
+		log.Errorw("rename secondary channel", "channel_id", channelID, "name", name, "error", err)
+	}
+}
+
+func renameThrottled(channelID string) bool {
+	lastRenameMu.Lock()
+	defer lastRenameMu.Unlock()
+	return renameThrottledLocked(channelID)
+}
+
+func renameThrottledLocked(channelID string) bool {
+	last, ok := lastRenameTimes[channelID]
+	return ok && time.Since(last) < renameInterval
+}
+
+// reserveRename starts the channel's throttle and reports whether the caller
+// may rename it. A failed rename keeps its reservation, which is what stops
+// every sweep from retrying it.
+func reserveRename(channelID string) bool {
+	lastRenameMu.Lock()
+	defer lastRenameMu.Unlock()
+	if renameThrottledLocked(channelID) {
+		return false
+	}
+	lastRenameTimes[channelID] = time.Now()
+	return true
 }
 
 // clearRenameThrottle drops the throttle entry for a deleted secondary

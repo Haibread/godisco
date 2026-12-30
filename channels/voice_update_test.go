@@ -28,12 +28,15 @@ func setupTestDB(t *testing.T) {
 	if err := db.AutoMigrate(&models.PrimaryChannel{}, &models.SecondaryChannel{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get sql db: %v", err)
+	}
+	// Each connection to ":memory:" opens its own empty database.
+	sqlDB.SetMaxOpenConns(1)
 	database.DB = db
 	t.Cleanup(func() {
-		sqlDB, err := db.DB()
-		if err == nil {
-			_ = sqlDB.Close()
-		}
+		_ = sqlDB.Close()
 		database.DB = prev
 	})
 }

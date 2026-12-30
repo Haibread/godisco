@@ -47,7 +47,9 @@ flowchart LR
 **Voice-state updates.** `channels.VCUpdate` receives every voice-state change.
 Joining a primary channel creates a secondary channel, records it and moves the
 user into it. Leaving a secondary channel that ends up empty deletes the channel
-and its record.
+and its record. So does a failed move, since nobody would ever leave the new
+channel. A channel whose record cannot be written is deleted from Discord right
+away: without a record, nothing would clean it up.
 
 **Reconciliation.** `channels.GuildCreate` runs on every `GUILD_CREATE`, so at
 startup and after each new gateway session. It compares the guild's records
@@ -59,18 +61,20 @@ with the channels and voice states Discord reports:
 | present and empty | delete the channel, then drop the record |
 | present and occupied | keep both |
 
-A failed channel deletion keeps the record, and the next `GUILD_CREATE` retries
-it. Discord answering "unknown channel" counts as already deleted.
+A failed channel deletion, here or on a voice-state update, keeps the record,
+and the next `GUILD_CREATE` retries it. Discord answering "unknown channel"
+counts as already deleted.
 
 **Manual deletions.** `channels.ChannelDelete` drops the record of a secondary
 channel as soon as it disappears from Discord, whoever removed it.
 
-**Renames.** `channels/loops.go` walks every record every 5 minutes, renders
-its template and renames the channel when the name changed. A channel missing
-from the state is logged and skipped, so one bad record cannot stop the sweep.
+**Renames.** `channels/loops.go` walks every record every minute, renders its
+template and renames the channel when the name changed. A channel missing from
+the state is logged and skipped, so one bad record cannot stop the sweep.
 `channels.PresenceUpdate` renames a member's secondary channel as soon as their
 activity changes. Both paths share one per-channel throttle, dropped with the
-channel's record.
+channel's record. It starts at a rename attempt, not at a check that leaves the
+name alone.
 
 ## State and persistence
 
@@ -108,7 +112,17 @@ reconciliation protects against.
 
 **A channel is renamed at most once every 5 minutes.** Discord rate-limits
 channel renames to 2 per 10 minutes per channel, so the presence-triggered
-renames go through the same throttle as the sweep instead of their own.
+renames go through the same throttle as the sweep instead of their own. A failed
+or rate-limited rename counts as an attempt: it is retried once the throttle
+expires, neither on every sweep nor by waiting inside one, which would hold up
+the other channels.
+
+**The sweep runs more often than the throttle allows renames.** It applies the
+renames the throttle turned down, and the changes no presence event announces,
+such as `{{.Number}}` and `{{.PartySize}}`. It reads everything from memory and
+SQLite, so a sweep that changes no name costs no Discord call. The one exception
+is a creator whose username is missing from the session state: it is requested
+once, then kept there.
 
 ## Invariants and constraints
 
@@ -119,6 +133,10 @@ renames go through the same throttle as the sweep instead of their own.
   reconciliation, otherwise it would drop every record.
 - Reconciliation ignores records created after it started: their channel can be
   absent from the snapshot, or still waiting for its creator to be moved in.
+- discordgo's state getters return pointers the gateway goroutine keeps writing
+  to. `channels` reads what they point at under the state lock, through
+  [`channels/state.go`](channels/state.go), and never calls a getter while
+  holding it: they take the same lock.
 - A member can have no cached presence. The name template treats it as having
   no activity.
 

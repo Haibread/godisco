@@ -22,37 +22,35 @@ func SetLogger(l *zap.SugaredLogger) {
 }
 
 func userJoined(s *discordgo.Session, i *discordgo.VoiceStateUpdate) {
-	channel, err := s.State.Channel(i.ChannelID)
-	if err != nil {
-		log.Errorw("user joined: lookup channel from state",
-			"channel_id", i.ChannelID, "user_id", i.UserID, "error", err)
-		return
-	}
 	if isChannelPrimary(s, i.ChannelID) {
-		if _, err := createSecondaryChannelandMove(s, i, channel, i.UserID); err != nil {
-			log.Errorw("user joined: create secondary and move",
-				"primary_channel_id", channel.ID, "user_id", i.UserID, "error", err)
-		}
+		joinedPrimary(s, i)
 	}
 }
 
-func createSecondaryChannelandMove(s *discordgo.Session, i *discordgo.VoiceStateUpdate, parentChannel *discordgo.Channel, UserID string) (*discordgo.Channel, error) {
+func joinedPrimary(s *discordgo.Session, i *discordgo.VoiceStateUpdate) {
+	if err := createSecondaryChannelandMove(s, i); err != nil {
+		log.Errorw("joined primary: create secondary and move",
+			"primary_channel_id", i.ChannelID, "user_id", i.UserID, "error", err)
+	}
+}
 
-	channel, err := s.State.Channel(parentChannel.ID)
+func createSecondaryChannelandMove(s *discordgo.Session, i *discordgo.VoiceStateUpdate) error {
+	parentChannel, err := channelFromState(s, i.ChannelID)
 	if err != nil {
-		return nil, fmt.Errorf("lookup parent channel %s from state: %w", parentChannel.ID, err)
+		return fmt.Errorf("lookup parent channel %s from state: %w", i.ChannelID, err)
 	}
 
-	createdChannel, err := createSecondaryChannel(s, i, channel)
+	createdChannel, err := createSecondaryChannel(s, i, parentChannel)
 	if err != nil {
-		return nil, fmt.Errorf("create secondary under %s: %w", parentChannel.ID, err)
+		return fmt.Errorf("create secondary under %s: %w", parentChannel.ID, err)
 	}
 
-	if err := s.GuildMemberMove(parentChannel.GuildID, UserID, &createdChannel.ID); err != nil {
-		return nil, fmt.Errorf("move user %s to %s: %w", UserID, createdChannel.ID, err)
+	if err := s.GuildMemberMove(parentChannel.GuildID, i.UserID, &createdChannel.ID); err != nil {
+		// No one leaves a channel no one entered, so no event would clean it up.
+		deleteSecondaryIfEmpty(s, parentChannel.GuildID, createdChannel.ID)
+		return fmt.Errorf("move user %s to %s: %w", i.UserID, createdChannel.ID, err)
 	}
-
-	return createdChannel, nil
+	return nil
 }
 
 func createSecondaryChannel(s *discordgo.Session, i *discordgo.VoiceStateUpdate, parentChannel *discordgo.Channel) (*discordgo.Channel, error) {
@@ -77,6 +75,7 @@ func createSecondaryChannel(s *discordgo.Session, i *discordgo.VoiceStateUpdate,
 	}
 
 	if err := database.DB.Create(&models.SecondaryChannel{Name: chanCreated.Name, ChannelID: chanCreated.ID, GuildID: chanCreated.GuildID, ParentChannelID: parentChannel.ID, CreatorID: i.UserID}).Error; err != nil {
+		discardUnrecorded(s, chanCreated.ID)
 		return nil, fmt.Errorf("persist secondary channel %s: %w", chanCreated.ID, err)
 	}
 	return chanCreated, nil
@@ -88,54 +87,45 @@ func userMoved(s *discordgo.Session, i *discordgo.VoiceStateUpdate) {
 		log.Debugf("Last channel %v was a primary channel, no action required", i.BeforeUpdate.ChannelID)
 	} else if isChannelPrimary(s, i.ChannelID) {
 		log.Debugf("Current channel %v is a primary channel, we need to create a new channel", i.ChannelID)
-		channel, err := s.Channel(i.ChannelID)
-		if err != nil {
-			log.Errorw("user moved: fetch primary channel",
-				"channel_id", i.ChannelID, "user_id", i.UserID, "error", err)
-			return
-		}
-		if _, err := createSecondaryChannelandMove(s, i, channel, i.UserID); err != nil {
-			log.Errorw("user moved: create secondary and move",
-				"primary_channel_id", channel.ID, "user_id", i.UserID, "error", err)
-		}
+		joinedPrimary(s, i)
 	}
 
 	// Check if the channel is in managed channel created
 	if isChannelSecondary(s, i.BeforeUpdate.ChannelID) {
 		log.Debugf("Last channel %v was a secondary channel, checking if empty", i.BeforeUpdate.ChannelID)
-		if isChannelEmpty(s, i.GuildID, i.BeforeUpdate.ChannelID) {
-			log.Debugf("Secondary channel %v is empty on guild %v, deleting it", i.BeforeUpdate.ChannelID, i.GuildID)
-			if _, err := s.ChannelDelete(i.BeforeUpdate.ChannelID); err != nil {
-				log.Errorw("user moved: delete empty secondary",
-					"channel_id", i.BeforeUpdate.ChannelID, "guild_id", i.GuildID, "error", err)
-			}
-			log.Debugf("Removing secondary channel %v record from database.DB", i.BeforeUpdate.ChannelID)
-			if err := deleteSecondaryRecord(i.BeforeUpdate.ChannelID); err != nil {
-				log.Errorw("user moved: delete secondary record",
-					"channel_id", i.BeforeUpdate.ChannelID, "error", err)
-			}
-		} else {
-			log.Debugf("Secondary channel %v is not empty, no actions required", i.BeforeUpdate.ChannelID)
-		}
+		deleteSecondaryIfEmpty(s, i.GuildID, i.BeforeUpdate.ChannelID)
 	} else if isChannelSecondary(s, i.ChannelID) {
 		log.Debugf("Current channel %v is a secondary channel, no actions required", i.ChannelID)
 	}
 }
 
+func deleteSecondaryIfEmpty(s *discordgo.Session, guildID string, channelID string) {
+	if !isChannelEmpty(s, guildID, channelID) {
+		log.Debugw("secondary channel in use, keeping it", "channel_id", channelID, "guild_id", guildID)
+		return
+	}
+	log.Debugw("deleting empty secondary channel", "channel_id", channelID, "guild_id", guildID)
+	if err := deleteSecondary(channelID, channelDeleter(s)); err != nil {
+		log.Errorw("delete empty secondary", "channel_id", channelID, "guild_id", guildID, "error", err)
+	}
+}
+
+// discardUnrecorded deletes a channel whose record could not be written:
+// without a record, nothing else would ever delete it.
+func discardUnrecorded(s *discordgo.Session, channelID string) {
+	if _, err := s.ChannelDelete(channelID); err != nil {
+		log.Errorw("delete unrecorded channel, remove it by hand", "channel_id", channelID, "error", err)
+	}
+}
+
 func isChannelEmpty(s *discordgo.Session, GuildID string, ChannelID string) bool {
-	guild, err := s.State.Guild(GuildID)
+	users, err := getUsersInChannel(s, &discordgo.Channel{ID: ChannelID, GuildID: GuildID})
 	if err != nil {
 		log.Errorw("isChannelEmpty: fetch guild",
 			"guild_id", GuildID, "channel_id", ChannelID, "error", err)
 		return false
 	}
-
-	for _, vs := range guild.VoiceStates {
-		if vs.ChannelID == ChannelID {
-			return false
-		}
-	}
-	return true
+	return len(users) == 0
 }
 
 func isChannelPrimary(s *discordgo.Session, ChannelID string) bool {
@@ -383,6 +373,7 @@ func CreatePrimaryChannel(s *discordgo.Session, GuildID string, NameTemplate str
 	query := database.DB.Create(&models.PrimaryChannel{NameTemplate: NameTemplate, NameDefault: NameDefault, ChannelID: chanCreated.ID, GuildID: GuildID})
 
 	if query.Error != nil {
+		discardUnrecorded(s, chanCreated.ID)
 		return nil, query.Error
 	}
 
