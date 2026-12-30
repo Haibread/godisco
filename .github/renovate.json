@@ -2,14 +2,15 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    ":dependencyDashboard",
     ":semanticCommits",
     ":enablePreCommit",
     "helpers:pinGitHubActionDigestsToSemver"
   ],
   "baseBranchPatterns": ["main"],
-  "labels": ["dependencies"],
-  "minimumReleaseAge": "3 days",
+  "timezone": "Europe/Paris",
+  "dependencyDashboard": { "enabled": false },
+  "addLabels": ["renovate", "dependencies"],
+  "lockFileMaintenance": { "enabled": true, "schedule": ["on monday"] },
   "prHourlyLimit": 0,
   "prConcurrentLimit": 0,
   "branchConcurrentLimit": 0,
@@ -21,6 +22,7 @@
       "groupName": "github-actions"
     },
     {
+      "description": "Go module minor and patch bumps land as one PR; each major gets its own",
       "matchManagers": ["gomod"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "go modules (non-major)"

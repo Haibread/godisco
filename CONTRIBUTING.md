@@ -82,6 +82,7 @@ pre-commit run gofmt --all-files
 | `check-added-large-files`, `check-merge-conflict` | accidental content | remove it |
 | `detect-private-key` | committed private keys | remove it and rotate the key |
 | `check-taskfile` | [`Taskfile.yml`](Taskfile.yml) against its schema | edit the file |
+| `renovate-config-validator` | [`.github/renovate.json`](.github/renovate.json), strictly | edit the file |
 | `mise-fmt` | `mise.toml` formatting | re-run, fixes itself |
 | `actionlint` | GitHub Actions workflows | edit the workflow |
 | `shellcheck` | shell scripts, such as `scripts/release.sh` | edit the script |
