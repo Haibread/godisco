@@ -7,7 +7,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"text/template"
+	"time"
 
 	"github.com/Haibread/godisco/database"
 	"github.com/Haibread/godisco/models"
@@ -48,6 +50,41 @@ const TemplateHelp = "```\n" +
 	"{{.CreatorName}} username of the channel creator\n" +
 	"```"
 
+// errNameUnavailable means a channel's name can't be computed for now, which is
+// expected and resolves by itself.
+var errNameUnavailable = errors.New("name unavailable for now")
+
+// creatorRetryInterval spaces out the requests for a username Discord failed to
+// give, which every sweep would otherwise repeat for every channel.
+const creatorRetryInterval = 5 * time.Minute
+
+var (
+	creatorFailures   = make(map[string]time.Time)
+	creatorFailuresMu sync.Mutex
+)
+
+func creatorRetryDue(userID string) bool {
+	creatorFailuresMu.Lock()
+	defer creatorFailuresMu.Unlock()
+	last, failed := creatorFailures[userID]
+	return !failed || time.Since(last) >= creatorRetryInterval
+}
+
+func recordCreatorFailure(userID string) {
+	creatorFailuresMu.Lock()
+	defer creatorFailuresMu.Unlock()
+	creatorFailures[userID] = time.Now()
+}
+
+func clearCreatorFailure(userID string) {
+	creatorFailuresMu.Lock()
+	defer creatorFailuresMu.Unlock()
+	delete(creatorFailures, userID)
+}
+
+// getNamefromTemplate renders the template. A value that can't be resolved gets
+// a placeholder in a new channel's name, but is an error for an existing one,
+// whose current name is better than a placeholder.
 func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 	vars := neededVariables(c.Template)
 	for _, v := range vars {
@@ -59,6 +96,9 @@ func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 		case "gamename":
 			game, err := c.resolveGameName()
 			if err != nil {
+				if c.SecondaryChannel != nil {
+					return "", fmt.Errorf("resolve game name: %w", err)
+				}
 				log.Errorw("resolve game name", "error", err)
 				game = "Game Unknown"
 			}
@@ -68,6 +108,9 @@ func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 		case "creatorname":
 			name, err := c.resolveCreatorName()
 			if err != nil {
+				if c.SecondaryChannel != nil {
+					return "", fmt.Errorf("fetch creator user %s: %w", c.Creator, err)
+				}
 				log.Errorw("fetch creator user", "user_id", c.Creator, "error", err)
 				name = "Unknown"
 			}
@@ -88,8 +131,8 @@ func (c ChanneltoRename) getNamefromTemplate() (string, error) {
 }
 
 // resolveCreatorName reads the creator's username from the state. A username
-// missing there is requested once and added to it, so that sweeps don't repeat
-// the request for every channel.
+// missing there is requested and added to it, so that sweeps don't repeat the
+// request for every channel.
 func (c ChanneltoRename) resolveCreatorName() (string, error) {
 	var guildID string
 	switch {
@@ -102,11 +145,17 @@ func (c ChanneltoRename) resolveCreatorName() (string, error) {
 		return name, nil
 	}
 
+	if !creatorRetryDue(c.Creator) {
+		return "", fmt.Errorf("%w: username request failed recently", errNameUnavailable)
+	}
+
 	log.Debugw("creator missing from state, requesting it", "guild_id", guildID, "user_id", c.Creator)
 	user, err := c.Session.User(c.Creator)
 	if err != nil {
+		recordCreatorFailure(c.Creator)
 		return "", err
 	}
+	clearCreatorFailure(c.Creator)
 	if err := c.Session.State.MemberAdd(&discordgo.Member{GuildID: guildID, User: user}); err != nil {
 		log.Debugw("cache creator in state", "guild_id", guildID, "user_id", c.Creator, "error", err)
 	}
@@ -256,16 +305,22 @@ func nextSecondaryName(s *discordgo.Session, channelID string) (name string, cha
 		return "", false, fmt.Errorf("lookup secondary channel %s: %w", channelID, err)
 	}
 
-	parentChannel, err := channelFromState(s, record.ParentChannelID)
-	if err != nil {
-		return "", false, fmt.Errorf("fetch parent channel %s: %w", record.ParentChannelID, err)
-	}
 	secondaryChannel, err := channelFromState(s, channelID)
 	if err != nil {
 		return "", false, fmt.Errorf("fetch secondary channel: %w", err)
 	}
 
-	name, err = getChannelName(s, parentChannel, secondaryChannel, record.CreatorID)
+	users, err := getUsersInChannel(s, secondaryChannel)
+	if err != nil {
+		// An outage removes the guild from the state but leaves its channels there.
+		return "", false, fmt.Errorf("%w: guild %s: %w", errNameUnavailable, secondaryChannel.GuildID, err)
+	}
+	if len(users) == 0 {
+		return "", false, fmt.Errorf("%w: channel is empty", errNameUnavailable)
+	}
+
+	// The primary itself may be gone from Discord: its template is in the database.
+	name, err = getChannelName(s, &discordgo.Channel{ID: record.ParentChannelID}, secondaryChannel, record.CreatorID)
 	if err != nil {
 		return "", false, err
 	}

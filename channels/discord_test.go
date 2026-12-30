@@ -92,7 +92,11 @@ func setupFakeDiscord(t *testing.T, template string) (*discordgo.Session, *fakeD
 	}).Error; err != nil {
 		t.Fatalf("seed secondary: %v", err)
 	}
-	t.Cleanup(func() { clearRenameThrottle(testSecondary) })
+	t.Cleanup(func() {
+		clearRenameThrottle(testSecondary)
+		clearArrival(testCreated)
+		clearCreatorFailure(testUser)
+	})
 	return s, fake
 }
 

@@ -139,11 +139,77 @@ func TestLeaveSecondaryForPrimary_FailedCreationStillDeletesOldChannel(t *testin
 	}
 }
 
+func TestGuildCreate_KeepsChannelJoinedDuringCleanup(t *testing.T) {
+	const second = "21"
+	s, fake := setupFakeDiscord(t, "")
+	voiceUpdate(t, s, "")
+	seedSecondary(t, second)
+	succeed := fake.respond
+	fake.respond = func(r *http.Request) (int, string) {
+		voiceUpdate(t, s, second)
+		return succeed(r)
+	}
+
+	GuildCreate(s, &discordgo.GuildCreate{Guild: &discordgo.Guild{
+		ID: testGuild, Channels: []*discordgo.Channel{{ID: testSecondary}, {ID: second}},
+	}})
+
+	if fake.count(deleteSecondaryRequest) != 1 || fake.count("DELETE channels/"+second) != 0 {
+		t.Errorf("requests = %v, want only %s deleted", fake.requests, testSecondary)
+	}
+	if !hasSecondary(t, second) {
+		t.Error("record of the joined channel should be kept")
+	}
+}
+
+func TestGuildCreate_KeepsChannelAwaitingItsMember(t *testing.T) {
+	for name, channels := range map[string][]*discordgo.Channel{
+		"listed":                  {{ID: testCreated}},
+		"created after the event": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, fake := setupFakeDiscord(t, "")
+			reconcile := func() {
+				GuildCreate(s, &discordgo.GuildCreate{Guild: &discordgo.Guild{ID: testGuild, Channels: channels}})
+			}
+			succeed := fake.respond
+			fake.respond = func(r *http.Request) (int, string) {
+				if r.Method == http.MethodPatch {
+					reconcile()
+				}
+				return succeed(r)
+			}
+
+			userJoined(s, voiceUpdate(t, s, testPrimary))
+			reconcile()
+
+			if fake.count(deleteCreatedRequest) != 0 || !hasSecondary(t, testCreated) {
+				t.Error("a channel whose member is on the way should be kept")
+			}
+
+			arrivalsMu.Lock()
+			arrivals[testCreated] = time.Now().Add(-time.Second)
+			arrivalsMu.Unlock()
+			reconcile()
+			if hasSecondary(t, testCreated) {
+				t.Error("a channel whose member never showed up should be cleaned up")
+			}
+		})
+	}
+}
+
 // Run with -race: the gateway goroutine writes the state the handlers read.
 func TestStateReads_DoNotRaceWithGateway(t *testing.T) {
 	s, _ := setupFakeDiscord(t, "{{.GameName}}")
 	if err := database.DB.Unscoped().Where("1 = 1").Delete(&models.SecondaryChannel{}).Error; err != nil {
 		t.Fatalf("clear secondaries: %v", err)
+	}
+
+	member := func() *discordgo.Member {
+		return &discordgo.Member{GuildID: testGuild, User: &discordgo.User{ID: testUser, Username: "alice"}}
+	}
+	if err := s.State.MemberAdd(member()); err != nil {
+		t.Fatalf("add member: %v", err)
 	}
 
 	done := make(chan struct{})
@@ -153,6 +219,7 @@ func TestStateReads_DoNotRaceWithGateway(t *testing.T) {
 			voiceUpdate(t, s, []string{"", testSecondary}[i%2])
 			setGame(t, s, []string{"Chess", "Go"}[i%2])
 			_ = s.State.ChannelAdd(&discordgo.Channel{ID: testSecondary, GuildID: testGuild, Name: "Bar"})
+			_ = s.State.MemberAdd(member())
 			time.Sleep(10 * time.Microsecond)
 		}
 	}()
@@ -163,6 +230,10 @@ func TestStateReads_DoNotRaceWithGateway(t *testing.T) {
 			return
 		default:
 			isChannelEmpty(s, testGuild, testSecondary)
+			usernameFromState(s, testGuild, testUser)
+			if _, err := channelFromState(s, testSecondary); err != nil {
+				t.Errorf("channel from state: %v", err)
+			}
 			if _, err := getMainActivity(s, &discordgo.Channel{ID: testSecondary, GuildID: testGuild}); err != nil {
 				t.Errorf("main activity: %v", err)
 			}

@@ -40,6 +40,9 @@ func inFuture() time.Time {
 	return time.Now().Add(time.Minute)
 }
 
+func allEmpty(string) bool    { return true }
+func allOccupied(string) bool { return false }
+
 func failOnDelete(t *testing.T) func(string) error {
 	t.Helper()
 	return func(channelID string) error {
@@ -52,7 +55,7 @@ func TestReconcile_MissingChannelDropsRecordOnly(t *testing.T) {
 	setupTestDB(t)
 	seedSecondary(t, "100")
 
-	reconcileSecondaries(testGuild, map[string]bool{}, map[string]bool{}, inFuture(), failOnDelete(t))
+	reconcileSecondaries(testGuild, map[string]bool{}, allEmpty, inFuture(), failOnDelete(t))
 
 	if hasSecondary(t, "100") {
 		t.Error("record of a channel missing from Discord should be dropped")
@@ -63,7 +66,7 @@ func TestReconcile_GhostNoLongerShiftsRank(t *testing.T) {
 	setupTestDB(t)
 	seedSecondary(t, "100")
 
-	reconcileSecondaries(testGuild, map[string]bool{}, map[string]bool{}, inFuture(), failOnDelete(t))
+	reconcileSecondaries(testGuild, map[string]bool{}, allEmpty, inFuture(), failOnDelete(t))
 
 	rank, err := getSecondaryChannelRank(nil, testParent, "")
 	if err != nil {
@@ -79,7 +82,7 @@ func TestReconcile_EmptyChannelIsDeleted(t *testing.T) {
 	seedSecondary(t, "100")
 
 	var deleted []string
-	reconcileSecondaries(testGuild, map[string]bool{"100": true}, map[string]bool{}, inFuture(), func(channelID string) error {
+	reconcileSecondaries(testGuild, map[string]bool{"100": true}, allEmpty, inFuture(), func(channelID string) error {
 		deleted = append(deleted, channelID)
 		return nil
 	})
@@ -96,7 +99,7 @@ func TestReconcile_OccupiedChannelIsKept(t *testing.T) {
 	setupTestDB(t)
 	seedSecondary(t, "100")
 
-	reconcileSecondaries(testGuild, map[string]bool{"100": true}, map[string]bool{"100": true}, inFuture(), failOnDelete(t))
+	reconcileSecondaries(testGuild, map[string]bool{"100": true}, allOccupied, inFuture(), failOnDelete(t))
 
 	if !hasSecondary(t, "100") {
 		t.Error("record of an occupied channel should be kept")
@@ -107,7 +110,7 @@ func TestReconcile_RecentRecordIsKept(t *testing.T) {
 	setupTestDB(t)
 	seedSecondary(t, "100")
 
-	reconcileSecondaries(testGuild, map[string]bool{}, map[string]bool{}, time.Now().Add(-time.Minute), failOnDelete(t))
+	reconcileSecondaries(testGuild, map[string]bool{}, allEmpty, time.Now().Add(-time.Minute), failOnDelete(t))
 
 	if !hasSecondary(t, "100") {
 		t.Error("record created after the snapshot should be kept")
@@ -118,7 +121,7 @@ func TestReconcile_OtherGuildIsIgnored(t *testing.T) {
 	setupTestDB(t)
 	seedSecondary(t, "100")
 
-	reconcileSecondaries("guild-2", map[string]bool{}, map[string]bool{}, inFuture(), failOnDelete(t))
+	reconcileSecondaries("guild-2", map[string]bool{}, allEmpty, inFuture(), failOnDelete(t))
 
 	if !hasSecondary(t, "100") {
 		t.Error("record of another guild should be kept")
@@ -129,7 +132,7 @@ func TestReconcile_DeleteFailureKeepsRecord(t *testing.T) {
 	setupTestDB(t)
 	seedSecondary(t, "100")
 
-	reconcileSecondaries(testGuild, map[string]bool{"100": true}, map[string]bool{}, inFuture(), func(string) error {
+	reconcileSecondaries(testGuild, map[string]bool{"100": true}, allEmpty, inFuture(), func(string) error {
 		return errors.New("discord is down")
 	})
 
@@ -142,7 +145,7 @@ func TestReconcile_UnknownChannelDropsRecord(t *testing.T) {
 	setupTestDB(t)
 	seedSecondary(t, "100")
 
-	reconcileSecondaries(testGuild, map[string]bool{"100": true}, map[string]bool{}, inFuture(), func(string) error {
+	reconcileSecondaries(testGuild, map[string]bool{"100": true}, allEmpty, inFuture(), func(string) error {
 		return &discordgo.RESTError{Message: &discordgo.APIErrorMessage{Code: discordgo.ErrCodeUnknownChannel}}
 	})
 
@@ -195,16 +198,10 @@ func TestChannelDelete_ClearsRenameThrottle(t *testing.T) {
 	}
 }
 
-func TestLiveChannels(t *testing.T) {
-	existing, occupied := liveChannels(&discordgo.Guild{
-		Channels:    []*discordgo.Channel{{ID: "100"}, {ID: "200"}},
-		VoiceStates: []*discordgo.VoiceState{{ChannelID: "200", UserID: "u"}},
-	})
+func TestChannelIDs(t *testing.T) {
+	ids := channelIDs(&discordgo.Guild{Channels: []*discordgo.Channel{{ID: "100"}, {ID: "200"}}})
 
-	if !existing["100"] || !existing["200"] || len(existing) != 2 {
-		t.Errorf("existing = %v", existing)
-	}
-	if !occupied["200"] || len(occupied) != 1 {
-		t.Errorf("occupied = %v", occupied)
+	if !ids["100"] || !ids["200"] || len(ids) != 2 {
+		t.Errorf("ids = %v", ids)
 	}
 }

@@ -9,7 +9,10 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-const renameRequest = "PATCH channels/" + testSecondary
+const (
+	renameRequest = "PATCH channels/" + testSecondary
+	userRequest   = "GET users/" + testUser
+)
 
 // expireThrottle makes the last rename of testSecondary old enough for another.
 func expireThrottle() {
@@ -92,7 +95,6 @@ func TestRename_ConcurrentCallsRenameOnce(t *testing.T) {
 }
 
 func TestRename_CreatorNameIsFetchedOnce(t *testing.T) {
-	const userRequest = "GET users/" + testUser
 	s, fake := setupFakeDiscord(t, "{{.CreatorName}}")
 	fake.respond = func(*http.Request) (int, string) {
 		return http.StatusOK, `{"id":"` + testUser + `","username":"Foo"}`
@@ -118,5 +120,66 @@ func TestRename_CreatorNameComesFromState(t *testing.T) {
 
 	if len(fake.requests) != 0 {
 		t.Errorf("requests = %v, want none", fake.requests)
+	}
+}
+
+func TestRename_EmptyChannelIsSkipped(t *testing.T) {
+	s, fake := setupFakeDiscord(t, "{{.GameName}} ({{.PartySize}})")
+	voiceUpdate(t, s, "")
+
+	renameAllSecondaryChannels(s)
+
+	if got := fake.count(renameRequest); got != 0 {
+		t.Errorf("renames of an empty channel = %d, want 0", got)
+	}
+}
+
+func TestRename_GuildMissingFromStateIsSkipped(t *testing.T) {
+	s, fake := setupFakeDiscord(t, "{{.GameName}}")
+	if err := s.State.GuildRemove(&discordgo.Guild{ID: testGuild}); err != nil {
+		t.Fatalf("remove guild: %v", err)
+	}
+
+	renameAllSecondaryChannels(s)
+
+	if got := fake.count(renameRequest); got != 0 {
+		t.Errorf("renames without the guild in the state = %d, want 0", got)
+	}
+}
+
+func TestRename_PrimaryDeletedByHand(t *testing.T) {
+	s, fake := setupFakeDiscord(t, "{{.GameName}}")
+	if err := s.State.ChannelRemove(&discordgo.Channel{ID: testPrimary, GuildID: testGuild}); err != nil {
+		t.Fatalf("remove primary: %v", err)
+	}
+	setGame(t, s, "Chess")
+
+	renameAllSecondaryChannels(s)
+
+	if got := fake.count(renameRequest); got != 1 {
+		t.Errorf("renames = %d, want 1: the template is in the database", got)
+	}
+}
+
+func TestRename_FailedCreatorRequestIsSpacedOut(t *testing.T) {
+	s, fake := setupFakeDiscord(t, "{{.CreatorName}}")
+	fake.respond = func(*http.Request) (int, string) { return http.StatusInternalServerError, `{}` }
+
+	renameAllSecondaryChannels(s)
+	renameAllSecondaryChannels(s)
+
+	if got := fake.count(userRequest); got != 1 {
+		t.Errorf("user requests over two sweeps = %d, want 1", got)
+	}
+	if got := fake.count(renameRequest); got != 0 {
+		t.Errorf("renames without the creator's name = %d, want 0", got)
+	}
+
+	creatorFailuresMu.Lock()
+	creatorFailures[testUser] = time.Now().Add(-creatorRetryInterval)
+	creatorFailuresMu.Unlock()
+	renameAllSecondaryChannels(s)
+	if got := fake.count(userRequest); got != 2 {
+		t.Errorf("user requests once the retry is due = %d, want 2", got)
 	}
 }

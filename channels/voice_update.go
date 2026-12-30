@@ -46,10 +46,12 @@ func createSecondaryChannelandMove(s *discordgo.Session, i *discordgo.VoiceState
 	}
 
 	if err := s.GuildMemberMove(parentChannel.GuildID, i.UserID, &createdChannel.ID); err != nil {
+		clearArrival(createdChannel.ID)
 		// No one leaves a channel no one entered, so no event would clean it up.
 		deleteSecondaryIfEmpty(s, parentChannel.GuildID, createdChannel.ID)
 		return fmt.Errorf("move user %s to %s: %w", i.UserID, createdChannel.ID, err)
 	}
+	arrivalMoved(createdChannel.ID)
 	return nil
 }
 
@@ -74,7 +76,9 @@ func createSecondaryChannel(s *discordgo.Session, i *discordgo.VoiceStateUpdate,
 		return nil, fmt.Errorf("discord create channel in guild %s: %w", parentChannel.GuildID, err)
 	}
 
+	expectArrival(chanCreated.ID)
 	if err := database.DB.Create(&models.SecondaryChannel{Name: chanCreated.Name, ChannelID: chanCreated.ID, GuildID: chanCreated.GuildID, ParentChannelID: parentChannel.ID, CreatorID: i.UserID}).Error; err != nil {
+		clearArrival(chanCreated.ID)
 		discardUnrecorded(s, chanCreated.ID)
 		return nil, fmt.Errorf("persist secondary channel %s: %w", chanCreated.ID, err)
 	}

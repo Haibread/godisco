@@ -2,6 +2,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -61,6 +62,10 @@ func renameSecondaryIfDue(s *discordgo.Session, channelID string) {
 		return
 	}
 	name, changed, err := nextSecondaryName(s, channelID)
+	if errors.Is(err, errNameUnavailable) {
+		log.Debugw("leaving secondary channel name alone", "channel_id", channelID, "reason", err)
+		return
+	}
 	if err != nil {
 		log.Errorw("compute secondary channel name", "channel_id", channelID, "error", err)
 		return

@@ -61,7 +61,8 @@ with the channels and voice states Discord reports:
 | present and empty | delete the channel, then drop the record |
 | present and occupied | keep both |
 
-A failed channel deletion, here or on a voice-state update, keeps the record,
+Occupancy is read again right before each deletion, since members keep joining
+meanwhile. A failed channel deletion, here or on a voice-state update, keeps the record,
 and the next `GUILD_CREATE` retries it. Discord answering "unknown channel"
 counts as already deleted.
 
@@ -70,7 +71,9 @@ channel as soon as it disappears from Discord, whoever removed it.
 
 **Renames.** `channels/loops.go` walks every record every minute, renders its
 template and renames the channel when the name changed. A channel missing from
-the state is logged and skipped, so one bad record cannot stop the sweep.
+the state is logged and skipped, so one bad record cannot stop the sweep. A
+channel keeps its name while it is empty, while its guild is missing from the
+state, as during a Discord outage, or while a template value cannot be resolved.
 `channels.PresenceUpdate` renames a member's secondary channel as soon as their
 activity changes. Both paths share one per-channel throttle, dropped with the
 channel's record. It starts at a rename attempt, not at a check that leaves the
@@ -121,8 +124,9 @@ the other channels.
 renames the throttle turned down, and the changes no presence event announces,
 such as `{{.Number}}` and `{{.PartySize}}`. It reads everything from memory and
 SQLite, so a sweep that changes no name costs no Discord call. The one exception
-is a creator whose username is missing from the session state: it is requested
-once, then kept there.
+is a creator whose username is missing from the session state: it is requested,
+then kept there. A failed request is repeated at most every 5 minutes per
+creator.
 
 ## Invariants and constraints
 
@@ -131,12 +135,14 @@ once, then kept there.
 - `{{.Icao}}` wraps back to Alfa after Zulu.
 - An unavailable guild's `GUILD_CREATE` lists no channels and never reaches
   reconciliation, otherwise it would drop every record.
-- Reconciliation ignores records created after it started: their channel can be
-  absent from the snapshot, or still waiting for its creator to be moved in.
+- Reconciliation ignores records created after it started, and those whose
+  creator is still being moved in: their channel can be empty, or absent from
+  the snapshot.
 - discordgo's state getters return pointers the gateway goroutine keeps writing
   to. `channels` reads what they point at under the state lock, through
   [`channels/state.go`](channels/state.go), and never calls a getter while
-  holding it: they take the same lock.
+  holding it: they take the same lock. discordgo itself updates a member's
+  username without that lock, so that one read can still race.
 - A member can have no cached presence. The name template treats it as having
   no activity.
 

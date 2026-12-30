@@ -33,10 +33,12 @@ func GuildCreate(s *discordgo.Session, e *discordgo.GuildCreate) {
 
 	before := time.Now()
 	s.State.RLock()
-	existing, occupied := liveChannels(e.Guild)
+	existing := channelIDs(e.Guild)
 	s.State.RUnlock()
 
-	reconcileSecondaries(e.ID, existing, occupied, before, channelDeleter(s))
+	reconcileSecondaries(e.ID, existing, func(channelID string) bool {
+		return isChannelEmpty(s, e.ID, channelID)
+	}, before, channelDeleter(s))
 }
 
 // ChannelDelete forgets a secondary channel removed from Discord, by the bot
