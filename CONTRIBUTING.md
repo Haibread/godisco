@@ -50,7 +50,7 @@ task test
 A single test:
 
 ```bash
-task test -- ./channels/ -run TestReconcile_MissingChannelDropsRecordOnly
+task test -- -run TestReconcile_MissingChannelDropsRecordOnly
 ```
 
 The tests are unit tests against an in-memory SQLite database, isolated per

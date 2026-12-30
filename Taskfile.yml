@@ -24,14 +24,15 @@ tasks:
       - pre-commit run --all-files {{.CLI_ARGS}}
 
   lint:go:
-    desc: Run golangci-lint
+    desc: Check the golangci-lint configuration, then run it
     cmds:
+      - golangci-lint config verify
       - golangci-lint run ./...
 
   test:
-    desc: Run the test suite, or the packages and flags given after --
+    desc: Run the test suite, with the go test flags given after --
     cmds:
-      - go test -race {{.CLI_ARGS | default "./..."}}
+      - go test -race ./... {{.CLI_ARGS}}
 
   coverage:
     desc: Run the test suite with coverage and print the summary
